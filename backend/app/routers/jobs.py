@@ -392,7 +392,8 @@ def get_jobs(db: sqlite3.Connection = Depends(db_conn)):
     ).fetchall()
     jobs = [_row_to_job(row, profile_skill_forms, full_profile) for row in rows]
     # Sort by live-computed match_score descending
-    jobs.sort(key=lambda j: float(j.get("match_score") or 0), reverse=True)
+    # Best match first; among equal scores, the newest posting first.
+    jobs.sort(key=lambda j: (float(j.get("match_score") or 0), str(j.get("posted_date") or "")), reverse=True)
     return jobs
 
 

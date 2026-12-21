@@ -1,5 +1,6 @@
 """Job discovery — the search that powers "Auto Search" on the
-Applications page. Searches public job boards (Greenhouse by default)
+Applications page. Searches the Simplify internship list and public job
+boards (Greenhouse)
 for a query you specify (role/keywords + optional location), the same
 way the original careersavers UI let you type a search directly, and
 ranks the results (using the most recently uploaded resume for scoring,
@@ -22,8 +23,8 @@ from ..db.database import get_db
 from ..engines.discovery.orchestrator import run_discovery
 
 router = APIRouter(prefix="/discovery", tags=["discovery"])
-_DEFAULT_SOURCES = ["greenhouse"]
-_SUPPORTED_SOURCES = ["greenhouse"]
+_DEFAULT_SOURCES = ["internships", "greenhouse"]
+_SUPPORTED_SOURCES = ["internships", "greenhouse"]
 
 
 class DiscoveryRunRequest(BaseModel):
@@ -35,6 +36,8 @@ class DiscoveryRunRequest(BaseModel):
     query: str | None = Field(default=None, max_length=200)
     location: str | None = Field(default=None, max_length=200)
     remote: bool = False
+    # Internship term to search in the internship feed, e.g. "Summer 2027".
+    term: str = Field(default="Summer 2027", max_length=40)
 
 
 def _effective_sources(request: DiscoveryRunRequest) -> list[str]:
@@ -65,6 +68,7 @@ def _run_discovery_job(request: DiscoveryRunRequest) -> None:
                 query=request.query,
                 location=request.location,
                 remote=request.remote,
+                term=request.term,
             )
         )
     finally:
@@ -113,5 +117,5 @@ def get_discovery_sources():
     return {
         "defaults": _DEFAULT_SOURCES,
         "supported": _SUPPORTED_SOURCES,
-        "note": "Bulk discovery uses public sources (Greenhouse).",
+        "note": "Bulk discovery uses the Simplify internship list and public Greenhouse boards.",
     }

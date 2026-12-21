@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from .adapters.base import JobSourceAdapter
 from .adapters.greenhouse import GreenhouseAdapter
+from .adapters.internship_feed import DEFAULT_TERM, InternshipFeedAdapter
 from .deduplicator import deduplicate_jobs
 from .normalizer import normalize_jobs
 from .query_generator import generate_queries
@@ -15,9 +16,14 @@ from .ranker import apply_ranking
 logger = logging.getLogger(__name__)
 
 _SOURCE_ORDER = [
+    "internships",
     "greenhouse",
 ]
-_DEFAULT_SOURCES = ["greenhouse"]
+_DEFAULT_SOURCES = ["internships", "greenhouse"]
+# Most results a single search keeps. The internship feed is filtered
+# locally and comes back newest first, so it gets a bigger share.
+_MAX_NEW_JOBS = 150
+_FEED_MAX_RESULTS = 200
 
 
 def _parse_json_array(raw: Any) -> list[Any]:
@@ -139,11 +145,17 @@ def _resolve_sources(
 
 def _build_adapters(
     sources: list[str],
+    *,
+    location: str | None = None,
+    remote: bool = False,
+    term: str = DEFAULT_TERM,
 ) -> dict[str, JobSourceAdapter]:
     adapters: dict[str, JobSourceAdapter] = {}
     for source in sources:
         if source == "greenhouse":
             adapters[source] = GreenhouseAdapter()
+        elif source == "internships":
+            adapters[source] = InternshipFeedAdapter(term=term, location=location, remote=remote)
     return adapters
 
 
@@ -154,6 +166,10 @@ async def _collect_raw_jobs(
 ) -> list[Any]:
     collected = []
     for _, adapter in adapters.items():
+        if getattr(adapter, "single_query", False):
+            # queries[0] is the plain role; location is handled by the adapter.
+            collected.extend(await adapter.search(queries[0], max_results=_FEED_MAX_RESULTS))
+            continue
         for query in queries:
             jobs = await adapter.search(query, max_results=max_results_per_query)
             collected.extend(jobs)
@@ -169,6 +185,7 @@ async def run_discovery(
     query: str | None = None,
     location: str | None = None,
     remote: bool = False,
+    term: str = DEFAULT_TERM,
 ) -> dict[str, Any]:
     """Run a job search against public sources.
 
@@ -222,7 +239,7 @@ async def run_discovery(
             db_conn.commit()
             return {"run_id": run_id, "jobs_found": 0, "jobs_new": 0, "status": "skipped_no_query"}
 
-        adapters = _build_adapters(resolved_sources)
+        adapters = _build_adapters(resolved_sources, location=location, remote=remote, term=term)
         raw_jobs = await _collect_raw_jobs(
             adapters,
             queries,
@@ -233,12 +250,12 @@ async def run_discovery(
         existing_rows = db_conn.execute("SELECT id, title, company FROM jobs").fetchall()
         existing_ids = {str(row["id"]) for row in existing_rows}
         existing_pairs = [
-            f"{str(row['title'] or '').strip()} {str(row['company'] or '').strip()}".strip()
+            (str(row["title"] or ""), str(row["company"] or ""))
             for row in existing_rows
         ]
 
         deduped = deduplicate_jobs(normalized, existing_ids, existing_pairs)
-        ranked = [apply_ranking(job, profile) for job in deduped][:50]
+        ranked = [apply_ranking(job, profile) for job in deduped][:_MAX_NEW_JOBS]
         _insert_jobs(db_conn, ranked)
 
         completed_at = datetime.utcnow().isoformat()

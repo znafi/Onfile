@@ -15,6 +15,21 @@ import {
   CareersaversApiError,
 } from '@/lib/careersaversApi';
 
+// One-tap searches for the summer 2027 internship cycle.
+const PRESETS = [
+  { label: 'Software · Canada', role: 'Software', location: 'Canada', remote: false },
+  { label: 'AI / ML · Canada', role: 'AI', location: 'Canada', remote: false },
+  { label: 'Data · Canada', role: 'Data', location: 'Canada', remote: false },
+  { label: 'Software · Alberta', role: 'Software', location: 'Alberta', remote: true },
+];
+
+function formatPosted(value) {
+  if (!value) return '';
+  const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return '';
+  return `Posted ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+}
+
 // Steps: 'search' -> 'searching' -> 'results' | 'error'
 export default function AutoSearchModal({ onClose }) {
   const { addApplication } = useStore();
@@ -33,6 +48,12 @@ export default function AutoSearchModal({ onClose }) {
   function pickFile(f) {
     if (!f) return;
     setFile(f);
+  }
+
+  function applyPreset(preset) {
+    setRole(preset.role);
+    setLocation(preset.location);
+    setRemoteOnly(preset.remote);
   }
 
   async function runSearch() {
@@ -161,16 +182,37 @@ export default function AutoSearchModal({ onClose }) {
         {step === 'search' && (
           <div className="space-y-4">
             <p className="text-[13.5px] text-inkSoft">
-              Tell us what to search for and we'll look across public job boards for matching openings,
-              powered by the careersavers discovery engine.
+              Searches open Summer 2027 internships from the daily-updated Simplify list, plus public
+              Greenhouse job boards.
             </p>
+
+            <div className="flex flex-wrap gap-1.5">
+              {PRESETS.map((preset) => {
+                const active =
+                  role === preset.role && location === preset.location && remoteOnly === preset.remote;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`text-[12px] px-2.5 py-1 rounded-full border transition-colors focus-ring ${
+                      active
+                        ? 'bg-ink text-surface border-ink'
+                        : 'border-line text-inkSoft hover:border-ink/40 hover:text-ink'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
 
             <Field label="Role or keywords">
               <input
                 autoFocus
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
-                placeholder="e.g. Backend engineer intern"
+                placeholder="e.g. Software, Backend, AI, Data"
                 className="input"
               />
             </Field>
@@ -180,7 +222,7 @@ export default function AutoSearchModal({ onClose }) {
                 <input
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Remote, Edmonton AB, etc."
+                  placeholder="Canada, Alberta, Edmonton AB…"
                   className="input"
                 />
               </Field>
@@ -191,7 +233,7 @@ export default function AutoSearchModal({ onClose }) {
                   onChange={(e) => setRemoteOnly(e.target.checked)}
                   className="accent-ink"
                 />
-                Remote only
+                Include remote
               </label>
             </div>
 
@@ -301,6 +343,12 @@ export default function AutoSearchModal({ onClose }) {
                           {job.company}
                           {job.location ? ` · ${job.location}` : ''}
                         </p>
+                        {formatPosted(job.posted_date) && (
+                          <p className="text-[11.5px] text-inkFaint mt-0.5">
+                            {formatPosted(job.posted_date)}
+                            {job.source === 'internships' ? ' · Simplify list' : ''}
+                          </p>
+                        )}
                         {job.source_url && (
                           <a
                             href={job.source_url}
