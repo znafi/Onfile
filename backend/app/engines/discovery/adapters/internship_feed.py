@@ -110,12 +110,44 @@ def matches_location(locations: list[str], location: str | None, remote: bool) -
         hit = "canada" in lowered
     elif wanted in _PROVINCES:
         code = _PROVINCES[wanted]
-        hit = any(re.search(rf",\s*{code}\b", place) for place in locations)
+        names = [name for name, value in _PROVINCES.items() if value == code and len(name) > 3]
+        hit = any(re.search(rf",\s*{code}\b", place) for place in locations) or any(
+            name in lowered for name in names
+        )
     else:
         # "Edmonton, AB" / "Edmonton AB" -> match on the city part.
         city = re.split(r",|\s+(?:ab|bc|on|qc|mb|sk|ns|nb|nl|pe)$", wanted)[0].strip()
         hit = bool(city) and city in lowered
     return hit or (remote and has_remote)
+
+
+_INTERN_TITLE = re.compile(r"\b(intern|interns|internship|internships|co-?op|student|apprentice|summer\s+20\d\d)\b", re.I)
+
+_CANADIAN_CITIES = {
+    "toronto", "vancouver", "montreal", "montréal", "calgary", "edmonton", "ottawa", "waterloo",
+    "kitchener", "winnipeg", "halifax", "victoria", "mississauga", "markham", "burnaby",
+    "saskatoon", "regina", "quebec city", "london on", "hamilton", "kelowna", "fredericton",
+}
+
+
+def is_internship_title(title: str) -> bool:
+    """True for internship, co-op and student roles."""
+    return bool(_INTERN_TITLE.search(title or ""))
+
+
+def country_code(location: str | None) -> str:
+    """'ca' when the location is in Canada, otherwise 'us'."""
+    wanted = (location or "").strip().lower()
+    if not wanted:
+        return "us"
+    parts = [part for part in re.split(r"[,\s]+", wanted) if part]
+    if wanted in _CANADA_WORDS or wanted in _PROVINCES or "canada" in wanted:
+        return "ca"
+    if any(part in _PROVINCES and len(part) == 2 for part in parts[1:]):
+        return "ca"
+    if any(city in wanted for city in _CANADIAN_CITIES):
+        return "ca"
+    return "us"
 
 
 def _iso_date(epoch: Any) -> str | None:

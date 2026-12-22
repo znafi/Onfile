@@ -23,6 +23,15 @@ services:
       # container (works out of the box on Docker Desktop for macOS/
       # Windows; the extra_hosts entry below makes it resolve on Linux too).
       - APPLICATION_CDP_ENDPOINT=http://host.docker.internal:9222
+      # Optional job-search keys (both free to get). Put them in a .env file
+      # next to this one, e.g. JSEARCH_API_KEY=abc123. Without them those
+      # two sources are skipped and the rest still run.
+      #   JSEARCH_API_KEY  -> Google for Jobs results, which include LinkedIn,
+      #                       Indeed and Glassdoor postings (openwebninja.com)
+      #   ADZUNA_APP_ID / ADZUNA_APP_KEY -> Adzuna (developer.adzuna.com)
+      - JSEARCH_API_KEY=${JSEARCH_API_KEY:-}
+      - ADZUNA_APP_ID=${ADZUNA_APP_ID:-}
+      - ADZUNA_APP_KEY=${ADZUNA_APP_KEY:-}
       # Uncomment and set if you want live Gemini results instead of the
       # canned demo suggestions (see .env.example).
       # - NEXT_PUBLIC_GEMINI_API_KEY=

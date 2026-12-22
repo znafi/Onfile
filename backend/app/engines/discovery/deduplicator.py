@@ -11,6 +11,19 @@ def _norm(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip().lower()
 
 
+_COMPANY_SUFFIX = re.compile(
+    r"[,.]?\s+(inc|incorporated|corp|corporation|co|company|ltd|limited|llc|plc|group|technologies|technology)\.?$"
+)
+
+
+def _norm_company(value: Any) -> str:
+    """'Precision Drilling Corporation' and 'Precision Drilling' are one company."""
+    name = _norm(value)
+    for _ in range(2):
+        name = _COMPANY_SUFFIX.sub("", name)
+    return name
+
+
 def deduplicate_jobs(
     jobs: list[dict[str, Any]],
     existing_job_ids: set[str],
@@ -26,7 +39,7 @@ def deduplicate_jobs(
     seen_titles: dict[str, list[str]] = {}
     for title, company in existing_title_company or []:
         if _norm(title):
-            seen_titles.setdefault(_norm(company), []).append(_norm(title))
+            seen_titles.setdefault(_norm_company(company), []).append(_norm(title))
 
     accepted: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -39,7 +52,7 @@ def deduplicate_jobs(
             continue
 
         title = _norm(job.get("title"))
-        company = _norm(job.get("company"))
+        company = _norm_company(job.get("company"))
         if title:
             same_company = seen_titles.get(company, [])
             if any(_similarity(title, candidate) > threshold for candidate in same_company):

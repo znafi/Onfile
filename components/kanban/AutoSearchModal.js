@@ -1,12 +1,13 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, UploadCloud, ExternalLink, Check, Loader2, Sparkles, Search, MousePointerClick, AlertTriangle } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import Button from '@/components/ui/Button';
 import {
   uploadResumeForAutoSearch,
   startAutoSearchDiscovery,
+  getAutoSearchSources,
   pollAutoSearchStatus,
   getDiscoveredJobs,
   prepareApplicationDraft,
@@ -22,6 +23,17 @@ const PRESETS = [
   { label: 'Data · Canada', role: 'Data', location: 'Canada', remote: false },
   { label: 'Software · Alberta', role: 'Software', location: 'Alberta', remote: true },
 ];
+
+const SOURCE_LABELS = {
+  internships: 'Simplify list',
+  jobright: 'Jobright',
+  google_jobs: 'Google for Jobs',
+  adzuna: 'Adzuna',
+  greenhouse: 'Company careers page',
+  lever: 'Company careers page',
+  ashby: 'Company careers page',
+  smartrecruiters: 'Company careers page',
+};
 
 function formatPosted(value) {
   if (!value) return '';
@@ -40,6 +52,17 @@ export default function AutoSearchModal({ onClose }) {
   const [file, setFile] = useState(null);
   const [progressLabel, setProgressLabel] = useState('');
   const [error, setError] = useState('');
+  const [sources, setSources] = useState([]);
+
+  useEffect(() => {
+    let alive = true;
+    getAutoSearchSources().then((list) => {
+      if (alive) setSources(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [jobs, setJobs] = useState([]);
   const [addedIds, setAddedIds] = useState(() => new Set());
   const [applyState, setApplyState] = useState({});
@@ -182,9 +205,27 @@ export default function AutoSearchModal({ onClose }) {
         {step === 'search' && (
           <div className="space-y-4">
             <p className="text-[13.5px] text-inkSoft">
-              Searches open Summer 2027 internships from the daily-updated Simplify list, plus public
-              Greenhouse job boards.
+              Searches internships across the Simplify and Jobright lists, company career pages, and
+              Google for Jobs, which carries LinkedIn, Indeed and Glassdoor postings.
             </p>
+
+            {sources.length > 0 && (
+              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px]">
+                {sources.map((source) => (
+                  <li
+                    key={source.id}
+                    className={`flex items-center gap-1.5 ${source.enabled ? 'text-inkSoft' : 'text-inkFaint'}`}
+                    title={source.enabled ? 'Searched' : `Off. Set ${source.needs} on the backend to turn it on.`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${source.enabled ? 'bg-pine' : 'bg-line'}`}
+                    />
+                    {source.label}
+                    {!source.enabled && <span>· needs key</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
 
             <div className="flex flex-wrap gap-1.5">
               {PRESETS.map((preset) => {
@@ -346,7 +387,7 @@ export default function AutoSearchModal({ onClose }) {
                         {formatPosted(job.posted_date) && (
                           <p className="text-[11.5px] text-inkFaint mt-0.5">
                             {formatPosted(job.posted_date)}
-                            {job.source === 'internships' ? ' · Simplify list' : ''}
+                            {SOURCE_LABELS[job.source] ? ` · ${SOURCE_LABELS[job.source]}` : ''}
                           </p>
                         )}
                         {job.source_url && (

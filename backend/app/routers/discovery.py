@@ -1,6 +1,7 @@
 """Job discovery — the search that powers "Auto Search" on the
-Applications page. Searches the Simplify internship list and public job
-boards (Greenhouse)
+Applications page. Searches the Simplify and Jobright internship lists,
+company career pages (Greenhouse, Lever, Ashby, SmartRecruiters) and, when
+keys are set, Google for Jobs and Adzuna
 for a query you specify (role/keywords + optional location), the same
 way the original careersavers UI let you type a search directly, and
 ranks the results (using the most recently uploaded resume for scoring,
@@ -20,11 +21,10 @@ from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel, Field
 
 from ..db.database import get_db
-from ..engines.discovery.orchestrator import run_discovery
+from ..engines.discovery.orchestrator import _DEFAULT_SOURCES, _SOURCE_ORDER, describe_sources, run_discovery
 
 router = APIRouter(prefix="/discovery", tags=["discovery"])
-_DEFAULT_SOURCES = ["internships", "greenhouse"]
-_SUPPORTED_SOURCES = ["internships", "greenhouse"]
+_SUPPORTED_SOURCES = list(_SOURCE_ORDER)
 
 
 class DiscoveryRunRequest(BaseModel):
@@ -38,6 +38,8 @@ class DiscoveryRunRequest(BaseModel):
     remote: bool = False
     # Internship term to search in the internship feed, e.g. "Summer 2027".
     term: str = Field(default="Summer 2027", max_length=40)
+    # Keep only internship, co-op and student roles from the general sources.
+    internships_only: bool = True
 
 
 def _effective_sources(request: DiscoveryRunRequest) -> list[str]:
@@ -69,6 +71,7 @@ def _run_discovery_job(request: DiscoveryRunRequest) -> None:
                 location=request.location,
                 remote=request.remote,
                 term=request.term,
+                internships_only=request.internships_only,
             )
         )
     finally:
@@ -117,5 +120,6 @@ def get_discovery_sources():
     return {
         "defaults": _DEFAULT_SOURCES,
         "supported": _SUPPORTED_SOURCES,
-        "note": "Bulk discovery uses the Simplify internship list and public Greenhouse boards.",
+        "sources": describe_sources(),
+        "note": "LinkedIn, Indeed and Glassdoor postings arrive through Google for Jobs, not by scraping those sites.",
     }
