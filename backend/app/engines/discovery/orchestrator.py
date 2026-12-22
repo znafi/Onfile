@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import sqlite3
@@ -6,7 +7,11 @@ from typing import Any
 from uuid import uuid4
 
 from .adapters.base import JobSourceAdapter
+from .adapters.company_boards import CompanyBoardsAdapter
 from .adapters.greenhouse import GreenhouseAdapter
+from .adapters.internship_feed import DEFAULT_TERM, InternshipFeedAdapter
+from .adapters.job_apis import AdzunaAdapter, JSearchAdapter, adzuna_keys, jsearch_key
+from .adapters.jobright import JobrightAdapter
 from .deduplicator import deduplicate_jobs
 from .normalizer import normalize_jobs
 from .query_generator import generate_queries
@@ -15,9 +20,42 @@ from .ranker import apply_ranking
 logger = logging.getLogger(__name__)
 
 _SOURCE_ORDER = [
+    "internships",
+    "jobright",
+    "careers",
+    "google_jobs",
+    "adzuna",
     "greenhouse",
 ]
-_DEFAULT_SOURCES = ["greenhouse"]
+# "greenhouse" (nine fixed boards) is kept for older callers; "careers"
+# covers those boards and many more.
+_DEFAULT_SOURCES = ["internships", "jobright", "careers", "google_jobs", "adzuna"]
+
+
+def describe_sources() -> list[dict[str, Any]]:
+    """What each source is and whether it can run right now."""
+    app_id, app_key = adzuna_keys()
+    return [
+        {"id": "internships", "label": "Simplify internship list", "enabled": True, "needs": None},
+        {"id": "jobright", "label": "Jobright job lists", "enabled": True, "needs": None},
+        {"id": "careers", "label": "Company career pages", "enabled": True, "needs": None},
+        {
+            "id": "google_jobs",
+            "label": "Google for Jobs (LinkedIn, Indeed, Glassdoor)",
+            "enabled": bool(jsearch_key()),
+            "needs": "JSEARCH_API_KEY",
+        },
+        {
+            "id": "adzuna",
+            "label": "Adzuna",
+            "enabled": bool(app_id and app_key),
+            "needs": "ADZUNA_APP_ID and ADZUNA_APP_KEY",
+        },
+    ]
+# Most results a single search keeps. The internship feed is filtered
+# locally and comes back newest first, so it gets a bigger share.
+_MAX_NEW_JOBS = 300
+_FEED_MAX_RESULTS = 200
 
 
 def _parse_json_array(raw: Any) -> list[Any]:
@@ -139,11 +177,27 @@ def _resolve_sources(
 
 def _build_adapters(
     sources: list[str],
+    *,
+    location: str | None = None,
+    remote: bool = False,
+    term: str = DEFAULT_TERM,
+    internships_only: bool = True,
 ) -> dict[str, JobSourceAdapter]:
     adapters: dict[str, JobSourceAdapter] = {}
+    common = {"location": location, "remote": remote}
     for source in sources:
         if source == "greenhouse":
             adapters[source] = GreenhouseAdapter()
+        elif source == "internships":
+            adapters[source] = InternshipFeedAdapter(term=term, **common)
+        elif source == "jobright":
+            adapters[source] = JobrightAdapter(**common)
+        elif source == "careers":
+            adapters[source] = CompanyBoardsAdapter(internships_only=internships_only, **common)
+        elif source == "google_jobs":
+            adapters[source] = JSearchAdapter(internships_only=internships_only, **common)
+        elif source == "adzuna":
+            adapters[source] = AdzunaAdapter(internships_only=internships_only, **common)
     return adapters
 
 
@@ -152,11 +206,26 @@ async def _collect_raw_jobs(
     queries: list[str],
     max_results_per_query: int,
 ) -> list[Any]:
-    collected = []
-    for _, adapter in adapters.items():
-        for query in queries:
-            jobs = await adapter.search(query, max_results=max_results_per_query)
-            collected.extend(jobs)
+    async def run_one(name: str, adapter: JobSourceAdapter) -> list[Any]:
+        # One source failing must not lose the others' results.
+        try:
+            if getattr(adapter, "single_query", False):
+                # queries[0] is the plain role; location is handled by the adapter.
+                return await adapter.search(queries[0], max_results=_FEED_MAX_RESULTS)
+            found: list[Any] = []
+            for query in queries:
+                found.extend(await adapter.search(query, max_results=max_results_per_query))
+            return found
+        except Exception:
+            logger.warning("Job source failed: %s", name, exc_info=True)
+            return []
+
+    # Sources run side by side; results keep the order sources were asked in.
+    batches = await asyncio.gather(*(run_one(name, adapter) for name, adapter in adapters.items()))
+    collected: list[Any] = []
+    for name, batch in zip(adapters, batches):
+        logger.info("Job source %s returned %d", name, len(batch))
+        collected.extend(batch)
     return collected
 
 
@@ -169,6 +238,8 @@ async def run_discovery(
     query: str | None = None,
     location: str | None = None,
     remote: bool = False,
+    term: str = DEFAULT_TERM,
+    internships_only: bool = True,
 ) -> dict[str, Any]:
     """Run a job search against public sources.
 
@@ -222,7 +293,9 @@ async def run_discovery(
             db_conn.commit()
             return {"run_id": run_id, "jobs_found": 0, "jobs_new": 0, "status": "skipped_no_query"}
 
-        adapters = _build_adapters(resolved_sources)
+        adapters = _build_adapters(
+            resolved_sources, location=location, remote=remote, term=term, internships_only=internships_only
+        )
         raw_jobs = await _collect_raw_jobs(
             adapters,
             queries,
@@ -233,12 +306,12 @@ async def run_discovery(
         existing_rows = db_conn.execute("SELECT id, title, company FROM jobs").fetchall()
         existing_ids = {str(row["id"]) for row in existing_rows}
         existing_pairs = [
-            f"{str(row['title'] or '').strip()} {str(row['company'] or '').strip()}".strip()
+            (str(row["title"] or ""), str(row["company"] or ""))
             for row in existing_rows
         ]
 
         deduped = deduplicate_jobs(normalized, existing_ids, existing_pairs)
-        ranked = [apply_ranking(job, profile) for job in deduped][:50]
+        ranked = [apply_ranking(job, profile) for job in deduped][:_MAX_NEW_JOBS]
         _insert_jobs(db_conn, ranked)
 
         completed_at = datetime.utcnow().isoformat()

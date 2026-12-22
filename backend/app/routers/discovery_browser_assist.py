@@ -341,7 +341,7 @@ def _rank_and_insert_jobs(
             deduped.append(job)
     else:
         existing_pairs = [
-            f"{str(row['title'] or '').strip()} {str(row['company'] or '').strip()}".strip()
+            (str(row["title"] or ""), str(row["company"] or ""))
             for row in existing_rows
         ]
         deduped = deduplicate_jobs(normalized, existing_ids, existing_pairs)
